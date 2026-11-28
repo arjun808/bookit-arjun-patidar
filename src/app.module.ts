@@ -5,6 +5,7 @@ import { AppService } from './app.service';
 import { validate } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
 import { HostsModule } from './hosts/hosts.module';
+import { SlotsModule } from './slots/slots.module';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { HostsModule } from './hosts/hosts.module';
     }),
     DatabaseModule,
     HostsModule,
+    SlotsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
