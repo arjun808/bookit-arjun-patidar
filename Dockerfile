@@ -19,9 +19,10 @@ ENV NODE_ENV=production
 
 COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/dist ./dist
-COPY --chown=node:node package.json ./
+COPY --chown=node:node package.json .sequelizerc ./
+COPY --chown=node:node database ./database
 
 USER node
 EXPOSE 3000
 
-CMD ["node", "dist/main"]
+CMD ["sh", "-c", "./node_modules/.bin/sequelize-cli db:migrate && node dist/main"]

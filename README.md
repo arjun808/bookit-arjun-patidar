@@ -1,98 +1,237 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# BookIt
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+BookIt is a slot booking REST API built with NestJS, TypeScript, Sequelize, PostgreSQL, and Luxon. Hosts define their IANA timezone, slot duration, and recurring weekly availability windows; guests can query available UTC slots for any calendar date, book exact slots safely under concurrent requests, and cancel bookings to release slots back into availability.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Tech Stack
 
-## Description
+- **Framework**: NestJS 11 + TypeScript (strict validation via `class-validator` and `class-transformer`)
+- **Database & ORM**: PostgreSQL 17 with `sequelize`, `sequelize-typescript`, `@nestjs/sequelize`, and `sequelize-cli`
+- **Date & Time**: Luxon (`IANAZone` validation, timezone-aware slot generation, DST transitions, UTC conversion)
+- **Containerization & Testing**: Docker, Docker Compose, Jest, Supertest
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+### Why PostgreSQL
 
-## Project setup
+PostgreSQL supports partial unique indexes, which lets BookIt enforce `UNIQUE (host_id, start_at) WHERE status = 'confirmed'` directly in the database. That single constraint prevents double bookings under concurrent requests without distributed locks, works across multiple app instances, preserves cancelled rows for audit history, and pairs cleanly with ACID transactions and versioned migrations.
+
+## How to Run
+
+### 1. Run the full stack with Docker Compose
+
+Copy the example environment file and start the containers:
 
 ```bash
-$ npm install
+cp .env.example .env
+docker compose up --build
 ```
 
-## Compile and run the project
+- The `app` service waits for `postgres` to pass its healthcheck, runs Sequelize migrations (`sequelize-cli db:migrate`), and starts the NestJS server on `http://localhost:3000`.
+- Inside the Compose network, `app` connects to `postgres:5432`.
+
+### 2. Local development workflow
+
+Start only PostgreSQL in Docker, run migrations, and start NestJS in watch mode:
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+cp .env.example .env
+# If another local Postgres is using 5432, set POSTGRES_PORT=5433 in .env
+docker compose up -d postgres
+npm run migrate
+npm run start:dev
 ```
 
-## Run tests
+## How to Test
+
+- **Unit tests** (pure slot calculation, validation, and mocked service tests — no database required):
+
+  ```bash
+  npm test
+  ```
+
+- **End-to-end concurrency & integration tests** (requires PostgreSQL running with migrations applied and `uniq_confirmed_slot` index created):
+
+  ```bash
+  npm run test:e2e
+  ```
+
+  `test/bookings.e2e-spec.ts` runs against real PostgreSQL (`--runInBand`) and fires 10 concurrent `POST /bookings` requests with `Promise.all` to verify only 1 succeeds (`201`) and 9 return `409 SLOT_TAKEN`.
+
+## API Reference
+
+| Method | Path | Description | Success | Error Codes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/` | Health / hello endpoint | `200` | — |
+| `POST` | `/hosts` | Create a host with timezone, slot size, and weekly windows | `201` | `VALIDATION_ERROR`, `INVALID_WORKING_HOURS`, `BAD_REQUEST` |
+| `GET` | `/hosts/:id` | Fetch a host by UUID | `200` | `BAD_REQUEST`, `HOST_NOT_FOUND` |
+| `GET` | `/hosts/:id/slots?date=YYYY-MM-DD` | List available future UTC slot start times for a local calendar date | `200` | `BAD_REQUEST`, `VALIDATION_ERROR`, `HOST_NOT_FOUND` |
+| `POST` | `/bookings` | Book a specific UTC slot for a guest | `201` | `VALIDATION_ERROR`, `PAST_SLOT`, `INVALID_SLOT`, `HOST_NOT_FOUND`, `SLOT_TAKEN`, `BAD_REQUEST` |
+| `POST` | `/bookings/:id/cancel` | Cancel a booking (idempotent) | `200` | `BAD_REQUEST`, `BOOKING_NOT_FOUND` |
+| `GET` | `/bookings?hostId=<uuid>&status=<status>` | List a host's bookings ordered by `startAt` ascending | `200` | `VALIDATION_ERROR`, `HOST_NOT_FOUND` |
+
+## Error Format
+
+All errors are formatted by `AllExceptionsFilter` into a consistent JSON shape:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed.",
+    "details": ["timezone must be a valid IANA timezone, e.g. Asia/Kolkata"]
+  }
+}
+```
+
+`"details"` (`string[]`) is included only when DTO validation fails (`VALIDATION_ERROR`).
+
+| Code | HTTP Status | Meaning |
+| :--- | :--- | :--- |
+| `VALIDATION_ERROR` | `400` | Request body or query failed `ValidationPipe` (`details` included) |
+| `INVALID_WORKING_HOURS` | `400` | Window `end <= start`, shorter than `slotMinutes`, or overlapping windows |
+| `PAST_SLOT` | `400` | Requested booking `start` is in the past or equal to current time |
+| `INVALID_SLOT` | `400` | Requested `start` does not match any generated slot start for the host |
+| `BAD_REQUEST` | `400` | Malformed UUID parameter or malformed JSON request body |
+| `HOST_NOT_FOUND` | `404` | Host UUID does not exist |
+| `BOOKING_NOT_FOUND` | `404` | Booking UUID does not exist |
+| `NOT_FOUND` | `404` | Unknown route |
+| `SLOT_TAKEN` | `409` | Slot already has a `confirmed` booking |
+| `CONFLICT` | `409` | Generic HTTP 409 conflict |
+| `CLIENT_ERROR` | `4xx` | Any other 4xx HTTP error |
+| `INTERNAL_ERROR` | `500` | Unexpected server error (real error logged internally, never leaked) |
+
+## Use Cases (UC1 – UC5)
+
+> Note: Replace `2026-12-07` in the examples below with a **future Monday** relative to your current clock so slots are not rejected as past.
+
+### UC1: Create host Priya and list Monday slots
+
+Priya works `Asia/Kolkata`, Monday–Friday `10:00–13:00` with `30`-minute slots:
 
 ```bash
-# unit tests
-$ npm run test
+HOST_ID=$(curl -s -X POST http://localhost:3000/hosts \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Priya",
+    "timezone": "Asia/Kolkata",
+    "slotMinutes": 30,
+    "weeklyHours": [
+      { "day": 1, "start": "10:00", "end": "13:00" },
+      { "day": 2, "start": "10:00", "end": "13:00" },
+      { "day": 3, "start": "10:00", "end": "13:00" },
+      { "day": 4, "start": "10:00", "end": "13:00" },
+      { "day": 5, "start": "10:00", "end": "13:00" }
+    ]
+  }' | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.id);")
 
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+curl -s "http://localhost:3000/hosts/$HOST_ID/slots?date=2026-12-07"
 ```
 
-## Deployment
+Expected: `200 OK` with 6 UTC slots from `2026-12-07T04:30:00Z` to `2026-12-07T07:00:00Z`.
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+### UC2: Rahul books Monday 10:00 IST (`04:30Z`)
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+BOOKING_ID=$(curl -s -X POST http://localhost:3000/bookings \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"hostId\": \"$HOST_ID\",
+    \"start\": \"2026-12-07T04:30:00Z\",
+    \"guest\": { \"name\": \"Rahul\", \"email\": \"rahul@example.com\" }
+  }" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.id);")
+
+curl -s "http://localhost:3000/hosts/$HOST_ID/slots?date=2026-12-07"
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Expected: `POST /bookings` returns `201 Created` (`status: "confirmed"`), and `GET /slots` now returns 5 slots without `2026-12-07T04:30:00Z`.
 
-## Resources
+### UC3: Concurrent bookings for the same slot
 
-Check out a few resources that may come in handy when working with NestJS:
+Two simultaneous requests race for `2026-12-07T05:00:00Z`:
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+```bash
+curl -i -X POST http://localhost:3000/bookings \
+  -H "Content-Type: application/json" \
+  -d "{\"hostId\":\"$HOST_ID\",\"start\":\"2026-12-07T05:00:00Z\",\"guest\":{\"name\":\"A\",\"email\":\"a@example.com\"}}" &
+curl -i -X POST http://localhost:3000/bookings \
+  -H "Content-Type: application/json" \
+  -d "{\"hostId\":\"$HOST_ID\",\"start\":\"2026-12-07T05:00:00Z\",\"guest\":{\"name\":\"B\",\"email\":\"b@example.com\"}}" &
+wait
+```
 
-## Support
+Expected: one returns `201 Created` and the other returns `409 Conflict` with `"code": "SLOT_TAKEN"`. See `test/bookings.e2e-spec.ts` for the automated test firing 10 concurrent requests with `Promise.all`.
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+### UC4: Invalid and past slot rejections
 
-## Stay in touch
+```bash
+# 10:10 IST (off-grid slot) -> 400 INVALID_SLOT
+curl -i -X POST http://localhost:3000/bookings \
+  -H "Content-Type: application/json" \
+  -d "{\"hostId\":\"$HOST_ID\",\"start\":\"2026-12-07T04:40:00Z\",\"guest\":{\"name\":\"Guest\",\"email\":\"g@example.com\"}}"
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+# Past slot -> 400 PAST_SLOT
+curl -i -X POST http://localhost:3000/bookings \
+  -H "Content-Type: application/json" \
+  -d "{\"hostId\":\"$HOST_ID\",\"start\":\"2020-01-06T04:30:00Z\",\"guest\":{\"name\":\"Guest\",\"email\":\"g@example.com\"}}"
 
-## License
+# 13:00 IST (window end, not a start) -> 400 INVALID_SLOT
+curl -i -X POST http://localhost:3000/bookings \
+  -H "Content-Type: application/json" \
+  -d "{\"hostId\":\"$HOST_ID\",\"start\":\"2026-12-07T07:30:00Z\",\"guest\":{\"name\":\"Guest\",\"email\":\"g@example.com\"}}"
+```
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Expected: all three return `400 Bad Request` with `INVALID_SLOT` or `PAST_SLOT`.
+
+### UC5: Rahul cancels and frees the slot
+
+```bash
+curl -i -X POST "http://localhost:3000/bookings/$BOOKING_ID/cancel"
+curl -s "http://localhost:3000/hosts/$HOST_ID/slots?date=2026-12-07"
+```
+
+Expected: `POST /cancel` returns `200 OK` with `"status": "cancelled"`, and `2026-12-07T04:30:00Z` reappears in `GET /slots`.
+
+## How Double Booking Is Prevented
+
+- **Database partial unique index**: PostgreSQL enforces `uniq_confirmed_slot` on `bookings (host_id, start_at) WHERE status = 'confirmed'`.
+- **Insert-first instead of check-then-insert**: Checking with `SELECT` before `INSERT` has a race window where two concurrent requests both observe the slot as free and both insert. Instead, `BookingsService.create` inserts directly and catches Sequelize's `UniqueConstraintError`, mapping it to `409 SLOT_TAKEN`.
+- **Cancellation preserves history**: `POST /bookings/:id/cancel` runs an atomic `UPDATE ... WHERE id = :id AND status = 'confirmed'`, flipping `status` to `'cancelled'`. Because `uniq_confirmed_slot` only indexes `'confirmed'` rows, the slot immediately becomes bookable again without deleting rows.
+- **Horizontally scalable**: Because the database enforces uniqueness atomically, double-booking protection holds even across multiple NestJS app instances.
+
+## How Timezones Are Handled
+
+- Hosts store local wall-clock windows (`"10:00"` to `"13:00"`) alongside an IANA timezone name (validated via Luxon `IANAZone.isValidZone`, e.g. `"Asia/Kolkata"` or `"America/New_York"`).
+- `generateSlots` interprets the requested `YYYY-MM-DD` calendar date in the host's timezone using Luxon, steps through each matching weekday window, and converts each slot start to UTC (`toUTC().toISO({ suppressMilliseconds: true })`).
+- Database timestamps (`start_at`, `end_at`) are stored as PostgreSQL `timestamp with time zone` (`timestamptz`), and DST shifts are handled automatically by the IANA zone database rather than fixed offsets.
+
+## Assumptions
+
+- Slot outputs and booking `start` inputs are UTC ISO 8601 timestamps (with `start` required to end in `Z` and have zero milliseconds).
+- Past slots (`start <= now`) are hidden from `GET /hosts/:id/slots` and rejected on `POST /bookings` with `PAST_SLOT`.
+- Weekday numbering follows ISO 8601 (`1` = Monday through `7` = Sunday).
+- Working hours repeat identically every week (`weeklyHours`), and trailing partial windows smaller than `slotMinutes` are dropped.
+- `POST /bookings/:id/cancel` is idempotent: cancelling an already cancelled booking returns `200 OK` with the booking unchanged.
+- Bookings must match an exact generated slot start time (`endAt` is computed as `startAt + host.slotMinutes`).
+
+## What I'd Improve With More Time
+
+- Host authentication & authorization (JWT / API keys)
+- Date-range availability endpoint (e.g. `GET /hosts/:id/slots?from=...&to=...`)
+- Per-date overrides, blocked days, and holidays
+- Pagination (`limit` / `cursor`) on `GET /bookings`
+- `Idempotency-Key` header support on `POST /bookings` for safe client retries
+- Rate limiting on public booking/slot endpoints
+- Email notifications / calendar invites on booking and cancellation
+- Guest timezone formatting in responses/UI
+- CI pipeline running lint, unit tests, and e2e tests against Postgres on every PR
+
+## Project Structure
+
+```text
+src/
+├── bookings/   # Booking model, create/cancel/list service, DTOs, and controller
+├── common/     # AppException and global AllExceptionsFilter
+├── config/     # Environment validation schema and Swagger setup
+├── constants/  # Shared database table name constants
+├── database/   # SequelizeModule PostgreSQL configuration module
+├── hosts/      # Host model, IANA timezone validator, DTOs, service, and controller
+└── slots/      # Pure Luxon slot engine, availability service, DTO, and controller
+```
