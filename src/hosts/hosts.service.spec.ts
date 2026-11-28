@@ -1,9 +1,10 @@
 import 'reflect-metadata';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import { getModelToken } from '@nestjs/sequelize';
 import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { AppException } from '../common/app.exception';
 import { CreateHostDto } from './dto/create-host.dto';
 import { Host } from './host.model';
 import { HostsService } from './hosts.service';
@@ -51,27 +52,44 @@ describe('HostsService', () => {
     expect(result).toEqual(createdHost);
   });
 
-  it('throws BadRequestException when end is not after start', async () => {
+  it('throws INVALID_WORKING_HOURS when end is not after start', async () => {
     await expect(
       service.create({
         ...validDto,
         weeklyHours: [{ day: 1, start: '13:00', end: '10:00' }],
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: HttpStatus.BAD_REQUEST,
+      response: {
+        error: {
+          code: 'INVALID_WORKING_HOURS',
+          message: 'Day 1: end (10:00) must be after start (13:00).',
+        },
+      },
+    });
     expect(mockHostModel.create).not.toHaveBeenCalled();
   });
 
-  it('throws BadRequestException when window is shorter than slotMinutes', async () => {
+  it('throws INVALID_WORKING_HOURS when window is shorter than slotMinutes', async () => {
     await expect(
       service.create({
         ...validDto,
         slotMinutes: 60,
         weeklyHours: [{ day: 1, start: '10:00', end: '10:30' }],
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: HttpStatus.BAD_REQUEST,
+      response: {
+        error: {
+          code: 'INVALID_WORKING_HOURS',
+          message:
+            'Day 1: window 10:00-10:30 must be at least 60 minutes long.',
+        },
+      },
+    });
   });
 
-  it('throws BadRequestException when windows on the same day overlap', async () => {
+  it('throws INVALID_WORKING_HOURS when windows on the same day overlap', async () => {
     await expect(
       service.create({
         ...validDto,
@@ -80,7 +98,15 @@ describe('HostsService', () => {
           { day: 1, start: '11:30', end: '13:00' },
         ],
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: HttpStatus.BAD_REQUEST,
+      response: {
+        error: {
+          code: 'INVALID_WORKING_HOURS',
+          message: 'Day 1: window 11:30-13:00 overlaps with 10:00-12:00.',
+        },
+      },
+    });
   });
 
   it('allows back-to-back windows on the same day', async () => {
@@ -97,11 +123,15 @@ describe('HostsService', () => {
     expect(mockHostModel.create).toHaveBeenCalledTimes(1);
   });
 
-  it('throws NotFoundException when host does not exist', async () => {
+  it('throws HOST_NOT_FOUND AppException when host does not exist', async () => {
     mockHostModel.findByPk.mockResolvedValue(null);
 
-    await expect(service.findOne('missing-id')).rejects.toThrow(
-      new NotFoundException('Host not found.'),
+    await expect(service.findOne('missing-id')).rejects.toEqual(
+      new AppException(
+        HttpStatus.NOT_FOUND,
+        'HOST_NOT_FOUND',
+        'Host not found.',
+      ),
     );
   });
 

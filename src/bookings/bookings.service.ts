@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { DateTime } from 'luxon';
 import { UniqueConstraintError } from 'sequelize';
@@ -22,7 +22,7 @@ export class BookingsService {
     dto: CreateBookingDto,
     now: DateTime = DateTime.utc(),
   ): Promise<Booking> {
-    const host = await this.loadHost(dto.hostId);
+    const host = await this.hostsService.findOne(dto.hostId);
     const startUtc = this.parseAndCheckFutureStart(dto.start, now);
     this.assertMatchesHostSlot(host, startUtc);
 
@@ -76,7 +76,7 @@ export class BookingsService {
   }
 
   async list(query: ListBookingsQueryDto): Promise<Booking[]> {
-    await this.loadHost(query.hostId);
+    await this.hostsService.findOne(query.hostId);
 
     const where: { hostId: string; status?: BookingStatus } = {
       hostId: query.hostId,
@@ -89,21 +89,6 @@ export class BookingsService {
       where,
       order: [['startAt', 'ASC']],
     });
-  }
-
-  private async loadHost(hostId: string): Promise<Host> {
-    try {
-      return await this.hostsService.findOne(hostId);
-    } catch (error) {
-      if (error instanceof NotFoundException) {
-        throw new AppException(
-          HttpStatus.NOT_FOUND,
-          'HOST_NOT_FOUND',
-          'Host not found.',
-        );
-      }
-      throw error;
-    }
   }
 
   private parseAndCheckFutureStart(start: string, now: DateTime): DateTime {

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { HttpStatus, NotFoundException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import { getModelToken } from '@nestjs/sequelize';
 import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
@@ -85,7 +85,11 @@ describe('BookingsService', () => {
 
   it('throws 404 HOST_NOT_FOUND when host does not exist', async () => {
     mockHostsService.findOne.mockRejectedValue(
-      new NotFoundException('Host not found.'),
+      new AppException(
+        HttpStatus.NOT_FOUND,
+        'HOST_NOT_FOUND',
+        'Host not found.',
+      ),
     );
 
     await expect(service.create(validDto, now)).rejects.toMatchObject({
@@ -214,7 +218,11 @@ describe('BookingsService', () => {
   describe('list', () => {
     it('throws 404 HOST_NOT_FOUND when host does not exist', async () => {
       mockHostsService.findOne.mockRejectedValue(
-        new NotFoundException('Host not found.'),
+        new AppException(
+          HttpStatus.NOT_FOUND,
+          'HOST_NOT_FOUND',
+          'Host not found.',
+        ),
       );
 
       await expect(service.list({ hostId: host.id })).rejects.toMatchObject({

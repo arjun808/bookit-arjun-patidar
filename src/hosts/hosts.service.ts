@@ -1,9 +1,6 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
+import { AppException } from '../common/app.exception';
 import type { CreateHostDto, WeeklyHoursDto } from './dto/create-host.dto';
 import { Host } from './host.model';
 
@@ -41,7 +38,11 @@ export class HostsService {
   async findOne(id: string): Promise<Host> {
     const host = await this.hostModel.findByPk(id);
     if (!host) {
-      throw new NotFoundException('Host not found.');
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        'HOST_NOT_FOUND',
+        'Host not found.',
+      );
     }
     return host;
   }
@@ -57,13 +58,17 @@ export class HostsService {
       const endMinutes = toMinutes(window.end);
 
       if (endMinutes <= startMinutes) {
-        throw new BadRequestException(
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          'INVALID_WORKING_HOURS',
           `Day ${window.day}: end (${window.end}) must be after start (${window.start}).`,
         );
       }
 
       if (endMinutes - startMinutes < slotMinutes) {
-        throw new BadRequestException(
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          'INVALID_WORKING_HOURS',
           `Day ${window.day}: window ${window.start}-${window.end} must be at least ${slotMinutes} minutes long.`,
         );
       }
@@ -95,7 +100,9 @@ export class HostsService {
 
       // Strict inequality allows back-to-back windows such as 10:00-12:00 and 12:00-13:00.
       if (current.startMinutes < previous.endMinutes) {
-        throw new BadRequestException(
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          'INVALID_WORKING_HOURS',
           `Day ${day}: window ${current.start}-${current.end} overlaps with ${previous.start}-${previous.end}.`,
         );
       }

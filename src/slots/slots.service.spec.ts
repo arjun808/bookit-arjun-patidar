@@ -1,10 +1,11 @@
 import 'reflect-metadata';
-import { NotFoundException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import { getModelToken } from '@nestjs/sequelize';
 import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { Booking, BookingStatus } from '../bookings/booking.model';
+import { AppException } from '../common/app.exception';
 import { HostsService } from '../hosts/hosts.service';
 import { GetSlotsQueryDto } from './dto/get-slots-query.dto';
 import { SlotsService } from './slots.service';
@@ -104,9 +105,13 @@ describe('SlotsService', () => {
     expect(mockBookingModel.findAll).not.toHaveBeenCalled();
   });
 
-  it('propagates NotFoundException when host does not exist', async () => {
+  it('propagates HOST_NOT_FOUND AppException when host does not exist', async () => {
     mockHostsService.findOne.mockRejectedValue(
-      new NotFoundException('Host not found.'),
+      new AppException(
+        HttpStatus.NOT_FOUND,
+        'HOST_NOT_FOUND',
+        'Host not found.',
+      ),
     );
 
     await expect(
@@ -115,7 +120,12 @@ describe('SlotsService', () => {
         '2026-12-07',
         new Date('2026-12-01T00:00:00Z'),
       ),
-    ).rejects.toThrow(NotFoundException);
+    ).rejects.toMatchObject({
+      status: HttpStatus.NOT_FOUND,
+      response: {
+        error: { code: 'HOST_NOT_FOUND', message: 'Host not found.' },
+      },
+    });
   });
 });
 
