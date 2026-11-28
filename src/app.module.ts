@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { validate } from './config/env.validation';
+import { BookingsModule } from './bookings/bookings.module';
 import { DatabaseModule } from './database/database.module';
 import { HostsModule } from './hosts/hosts.module';
 import { SlotsModule } from './slots/slots.module';
@@ -17,6 +18,7 @@ import { SlotsModule } from './slots/slots.module';
     DatabaseModule,
     HostsModule,
     SlotsModule,
+    BookingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
