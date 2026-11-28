@@ -11,6 +11,7 @@ import { HostsService } from '../hosts/hosts.service';
 import { Booking, BookingStatus } from './booking.model';
 import { BookingsService } from './bookings.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
+import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
 
 describe('BookingsService', () => {
   let service: BookingsService;
@@ -19,6 +20,9 @@ describe('BookingsService', () => {
   };
   const mockBookingModel = {
     create: jest.fn(),
+    update: jest.fn(),
+    findByPk: jest.fn(),
+    findAll: jest.fn(),
   };
 
   const host = {
@@ -158,6 +162,122 @@ describe('BookingsService', () => {
     await expect(service.create(validDto, now)).rejects.toBeInstanceOf(
       AppException,
     );
+  });
+
+  describe('cancel', () => {
+    const bookingId = '22222222-2222-4222-8222-222222222222';
+
+    it('atomically cancels a confirmed booking and returns it', async () => {
+      const cancelled = { id: bookingId, status: BookingStatus.Cancelled };
+      mockBookingModel.update.mockResolvedValue([1, [cancelled]]);
+
+      const result = await service.cancel(bookingId);
+
+      expect(mockBookingModel.update).toHaveBeenCalledWith(
+        { status: BookingStatus.Cancelled },
+        {
+          where: { id: bookingId, status: BookingStatus.Confirmed },
+          returning: true,
+        },
+      );
+      expect(mockBookingModel.findByPk).not.toHaveBeenCalled();
+      expect(result).toEqual(cancelled);
+    });
+
+    it('returns the existing booking if already cancelled (idempotent)', async () => {
+      const alreadyCancelled = {
+        id: bookingId,
+        status: BookingStatus.Cancelled,
+      };
+      mockBookingModel.update.mockResolvedValue([0, []]);
+      mockBookingModel.findByPk.mockResolvedValue(alreadyCancelled);
+
+      const result = await service.cancel(bookingId);
+
+      expect(mockBookingModel.findByPk).toHaveBeenCalledWith(bookingId);
+      expect(result).toEqual(alreadyCancelled);
+    });
+
+    it('throws 404 BOOKING_NOT_FOUND when booking does not exist', async () => {
+      mockBookingModel.update.mockResolvedValue([0, []]);
+      mockBookingModel.findByPk.mockResolvedValue(null);
+
+      await expect(service.cancel(bookingId)).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        response: {
+          error: { code: 'BOOKING_NOT_FOUND', message: 'Booking not found.' },
+        },
+      });
+    });
+  });
+
+  describe('list', () => {
+    it('throws 404 HOST_NOT_FOUND when host does not exist', async () => {
+      mockHostsService.findOne.mockRejectedValue(
+        new NotFoundException('Host not found.'),
+      );
+
+      await expect(service.list({ hostId: host.id })).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        response: {
+          error: { code: 'HOST_NOT_FOUND', message: 'Host not found.' },
+        },
+      });
+      expect(mockBookingModel.findAll).not.toHaveBeenCalled();
+    });
+
+    it('lists bookings for a host ordered by startAt ascending', async () => {
+      mockHostsService.findOne.mockResolvedValue(host);
+      const rows = [{ id: 'b1' }, { id: 'b2' }];
+      mockBookingModel.findAll.mockResolvedValue(rows);
+
+      const result = await service.list({ hostId: host.id });
+
+      expect(mockBookingModel.findAll).toHaveBeenCalledWith({
+        where: { hostId: host.id },
+        order: [['startAt', 'ASC']],
+      });
+      expect(result).toEqual(rows);
+    });
+
+    it('filters by status when provided', async () => {
+      mockHostsService.findOne.mockResolvedValue(host);
+      mockBookingModel.findAll.mockResolvedValue([]);
+
+      await service.list({
+        hostId: host.id,
+        status: BookingStatus.Cancelled,
+      });
+
+      expect(mockBookingModel.findAll).toHaveBeenCalledWith({
+        where: { hostId: host.id, status: BookingStatus.Cancelled },
+        order: [['startAt', 'ASC']],
+      });
+    });
+  });
+});
+
+describe('ListBookingsQueryDto', () => {
+  it('validates hostId and optional status enum', async () => {
+    const valid = plainToInstance(ListBookingsQueryDto, {
+      hostId: 'ec5b0c2e-a334-46f8-afcd-295803e83409',
+    });
+    expect(await validate(valid)).toHaveLength(0);
+
+    const validWithStatus = plainToInstance(ListBookingsQueryDto, {
+      hostId: 'ec5b0c2e-a334-46f8-afcd-295803e83409',
+      status: 'cancelled',
+    });
+    expect(await validate(validWithStatus)).toHaveLength(0);
+
+    const badStatus = plainToInstance(ListBookingsQueryDto, {
+      hostId: 'ec5b0c2e-a334-46f8-afcd-295803e83409',
+      status: 'pending',
+    });
+    expect(await validate(badStatus)).toHaveLength(1);
+
+    const missingHostId = plainToInstance(ListBookingsQueryDto, {});
+    expect(await validate(missingHostId)).toHaveLength(1);
   });
 });
 

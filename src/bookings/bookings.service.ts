@@ -8,6 +8,7 @@ import { HostsService } from '../hosts/hosts.service';
 import { generateSlots } from '../slots/slot-engine';
 import { Booking, BookingStatus } from './booking.model';
 import type { CreateBookingDto } from './dto/create-booking.dto';
+import type { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
 
 @Injectable()
 export class BookingsService {
@@ -46,6 +47,48 @@ export class BookingsService {
       }
       throw error;
     }
+  }
+
+  async cancel(id: string): Promise<Booking> {
+    // Atomic conditional update avoids read-then-write races on concurrent cancel requests.
+    const [affectedCount, updatedRows] = await this.bookingModel.update(
+      { status: BookingStatus.Cancelled },
+      {
+        where: { id, status: BookingStatus.Confirmed },
+        returning: true,
+      },
+    );
+
+    if (affectedCount > 0 && updatedRows[0]) {
+      return updatedRows[0];
+    }
+
+    const existing = await this.bookingModel.findByPk(id);
+    if (!existing) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        'BOOKING_NOT_FOUND',
+        'Booking not found.',
+      );
+    }
+
+    return existing;
+  }
+
+  async list(query: ListBookingsQueryDto): Promise<Booking[]> {
+    await this.loadHost(query.hostId);
+
+    const where: { hostId: string; status?: BookingStatus } = {
+      hostId: query.hostId,
+    };
+    if (query.status) {
+      where.status = query.status;
+    }
+
+    return this.bookingModel.findAll({
+      where,
+      order: [['startAt', 'ASC']],
+    });
   }
 
   private async loadHost(hostId: string): Promise<Host> {
