@@ -1,19 +1,25 @@
+import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import type { EnvironmentVariables } from './config/env.validation';
+import { setupSwagger } from './config/swagger.config';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const configService =
+    app.get<ConfigService<EnvironmentVariables, true>>(ConfigService);
 
-  const config = new DocumentBuilder()
-    .setTitle('Bookit API')
-    .setDescription('API documentation for Bookit')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
-  const documentFactory = () => SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('swagger/docs', app, documentFactory);
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
 
-  await app.listen(process.env.PORT ?? 3000);
+  setupSwagger(app);
+
+  await app.listen(configService.getOrThrow('PORT', { infer: true }));
 }
-bootstrap();
+void bootstrap();
